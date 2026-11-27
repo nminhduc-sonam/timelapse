@@ -1,0 +1,37 @@
+# PlatformIO / ESP-EYE firmware build artifacts
+firmware/.pio/
+.pio/
+*.bin
+*.elf
+
+# Python environments & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+venv/
+.venv/
+server/venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data, captured images, videos, and Mosquitto state/logs
+server/data/
+mosquitto/data/
+mosquitto/log/
+*.log
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
