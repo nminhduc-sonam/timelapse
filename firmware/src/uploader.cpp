@@ -94,7 +94,9 @@ static String buildMqttHeaderJson(const AppConfig& cfg,
     h += "\"rssi\":" + String(rssi) + ",";
     h += "\"warmup_ms\":" + String(cfg.warmup_ms) + ",";
     h += "\"firmware_version\":\"" FIRMWARE_VERSION "\"";
-    if (cfg.auth_mode == AUTH_TOKEN && cfg.auth_token.length() > 0) {
+    if (cfg.device_token.length() > 0) {
+        h += ",\"token\":\"" + jsonEscape(cfg.device_token) + "\"";
+    } else if (cfg.auth_mode == AUTH_TOKEN && cfg.auth_token.length() > 0) {
         h += ",\"token\":\"" + jsonEscape(cfg.auth_token) + "\"";
     }
     h += "}\n";

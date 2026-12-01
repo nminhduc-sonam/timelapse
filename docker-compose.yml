@@ -23,9 +23,12 @@ services:
       - TIMELAPSE_MQTT_ENABLED=true
       - TIMELAPSE_MQTT_BROKER=mosquitto
       - TIMELAPSE_MQTT_PORT=1883
-      - TIMELAPSE_MQTT_TOPIC=timelapse/+/image
+      - TIMELAPSE_MQTT_TOPIC=+/+/image
       - TIMELAPSE_DATA_DIR=/app/data
-      # Optional auth:
+      - TIMELAPSE_ADMIN_USER=admin
+      - TIMELAPSE_ADMIN_PASS=admin
+      - TIMELAPSE_ALLOW_ANONYMOUS_UPLOAD=false
+      # Optional legacy auth:
       # - TIMELAPSE_AUTH_TOKEN=my-secret-token
     volumes:
       - ./server/data:/app/data

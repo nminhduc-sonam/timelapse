@@ -15,8 +15,11 @@ struct AppConfig {
     bool wifi_configured;
     bool force_ap;
 
-    // Device identity
+    // Device identity & server account binding (permanent token from 1-time login)
     String device_id;
+    String server_url;     // e.g. http://192.168.1.100:8000 or https://tl.yourdomain.com
+    String device_user;    // Owner username on Timelapse Server
+    String device_token;   // Permanent device token (persisted in NVS)
 
     // MQTT Upload configuration
     String mqtt_broker;    // Broker IP/hostname or URI (e.g. 192.168.1.100 or mqtt://192.168.1.100:1883)
@@ -29,8 +32,9 @@ struct AppConfig {
     bool allow_insecure_tls;
 
     // Timing & Deep Sleep
-    uint32_t interval_sec; // Wake-up period in seconds
+    uint32_t interval_sec; // Wake-up / capture period in seconds
     uint32_t warmup_ms;    // Camera warmup after wake-up (enforced >= 2000 ms)
+    bool deep_sleep_enabled; // Deep sleep between cycles (default true; skipped if interval < 10s)
 
     // Camera parameters (OV2640)
     uint8_t framesize;     // framesize_t (e.g. FRAMESIZE_UXGA=13, SXGA=12, XGA=10, SVGA=9, VGA=8, QVGA=5)

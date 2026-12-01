@@ -62,6 +62,9 @@ void configLoad(AppConfig& cfg) {
     cfg.force_ap = prefs.getBool("force_ap", false);
 
     cfg.device_id = prefs.getString("device_id", configDefaultDeviceId());
+    cfg.server_url = prefs.getString("server_url", "");
+    cfg.device_user = prefs.getString("dev_user", "");
+    cfg.device_token = prefs.getString("dev_token", "");
 
     cfg.mqtt_broker = prefs.getString("mqtt_broker", "");
     cfg.mqtt_port = prefs.getUShort("mqtt_port", DEFAULT_MQTT_PORT);
@@ -74,6 +77,7 @@ void configLoad(AppConfig& cfg) {
 
     cfg.interval_sec = prefs.getUInt("interval_s", DEFAULT_INTERVAL_SEC);
     cfg.warmup_ms = prefs.getUInt("warmup_ms", DEFAULT_WARMUP_MS);
+    cfg.deep_sleep_enabled = prefs.getBool("deep_sleep", true);
 
     cfg.framesize = prefs.getUChar("framesize", FRAMESIZE_UXGA);
     cfg.quality = prefs.getChar("quality", 12);
@@ -112,6 +116,9 @@ void configSave(const AppConfig& inputCfg) {
     prefs.putBool("force_ap", cfg.force_ap);
 
     prefs.putString("device_id", cfg.device_id);
+    prefs.putString("server_url", cfg.server_url);
+    prefs.putString("dev_user", cfg.device_user);
+    prefs.putString("dev_token", cfg.device_token);
 
     prefs.putString("mqtt_broker", cfg.mqtt_broker);
     prefs.putUShort("mqtt_port", cfg.mqtt_port);
@@ -124,6 +131,7 @@ void configSave(const AppConfig& inputCfg) {
 
     prefs.putUInt("interval_s", cfg.interval_sec);
     prefs.putUInt("warmup_ms", cfg.warmup_ms);
+    prefs.putBool("deep_sleep", cfg.deep_sleep_enabled);
 
     prefs.putUChar("framesize", cfg.framesize);
     prefs.putChar("quality", cfg.quality);
@@ -188,6 +196,9 @@ String configToJson(const AppConfig& cfg) {
     j += "\"wifi_configured\":" + String(cfg.wifi_configured ? "true" : "false") + ",";
     j += "\"force_ap\":" + String(cfg.force_ap ? "true" : "false") + ",";
     j += "\"device_id\":\"" + jsonEscape(cfg.device_id) + "\",";
+    j += "\"server_url\":\"" + jsonEscape(cfg.server_url) + "\",";
+    j += "\"device_user\":\"" + jsonEscape(cfg.device_user) + "\",";
+    j += "\"device_token_set\":" + String(cfg.device_token.length() > 0 ? "true" : "false") + ",";
     j += "\"mqtt_broker\":\"" + jsonEscape(cfg.mqtt_broker) + "\",";
     j += "\"mqtt_port\":" + String(cfg.mqtt_port) + ",";
     j += "\"mqtt_topic\":\"" + jsonEscape(cfg.mqtt_topic) + "\",";
@@ -198,6 +209,7 @@ String configToJson(const AppConfig& cfg) {
     j += "\"allow_insecure_tls\":" + String(cfg.allow_insecure_tls ? "true" : "false") + ",";
     j += "\"interval_sec\":" + String(cfg.interval_sec) + ",";
     j += "\"warmup_ms\":" + String(cfg.warmup_ms) + ",";
+    j += "\"deep_sleep_enabled\":" + String(cfg.deep_sleep_enabled ? "true" : "false") + ",";
     j += "\"framesize\":" + String(cfg.framesize) + ",";
     j += "\"quality\":" + String(cfg.quality) + ",";
     j += "\"brightness\":" + String(cfg.brightness) + ",";

@@ -63,31 +63,31 @@ button:disabled{opacity:.55;cursor:not-allowed;}
       </div>
       <div>
         <label for="wifi_pass">Mật khẩu WiFi</label>
-        <input type="password" id="wifi_pass" placeholder="Để trống nếu giữ mật khẩu cũ / mạng mở">
-        <div class="hint" id="wifiPassHint"></div>
+        <input type="password" id="wifi_pass" placeholder="Mật khẩu WiFi">
       </div>
     </div>
     <div class="row" style="margin-top:10px;">
       <button type="button" class="btn-sec" onclick="testWifi()">Kiểm tra kết nối WiFi</button>
-      <label class="chk" style="margin-left:8px;"><input type="checkbox" id="clear_wifi_pass"> Xóa mật khẩu WiFi (mạng mở)</label>
+      <label class="chk" style="margin-left:8px;"><input type="checkbox" id="clear_wifi_pass"> Xóa mật khẩu WiFi</label>
     </div>
     <div id="wifiStatus" class="status"></div>
   </div>
 
   <!-- 2. Timing & Deep Sleep -->
   <div class="card">
-    <h2>2. Chu kỳ chụp &amp; Ngủ sâu (Deep Sleep)</h2>
+    <h2>2. Chu kỳ chụp &amp; Tiết kiệm năng lượng</h2>
     <div class="grid">
       <div>
-        <label for="interval_sec">Thời gian giữa 2 lần wake-up (giây)</label>
+        <label for="interval_sec">Thời gian giữa 2 lần chụp (giây)</label>
         <input type="number" id="interval_sec" min="5" max="86400" value="60">
-        <div class="hint">Tối thiểu 5s, tối đa 86400s (24 giờ).</div>
       </div>
       <div>
-        <label for="warmup_ms">Thời gian khởi động &amp; cân bằng sáng sau wake-up (ms)</label>
+        <label for="warmup_ms">Thời gian ổn định camera (ms)</label>
         <input type="number" id="warmup_ms" min="2000" max="30000" step="100" value="2500">
-        <div class="hint">Bắt buộc tối thiểu 2000 ms (2 giây) để camera ổn định ánh sáng.</div>
       </div>
+    </div>
+    <div class="checks" style="grid-template-columns:1fr;">
+      <label class="chk"><input type="checkbox" id="deep_sleep_enabled" checked> Ngủ sâu (Deep Sleep) giữa 2 chu kỳ chụp</label>
     </div>
   </div>
 
@@ -174,62 +174,81 @@ button:disabled{opacity:.55;cursor:not-allowed;}
       <label class="chk"><input type="checkbox" id="raw_gma" checked> Raw Gamma</label>
     </div>
     <div class="preview-box">
-      <div id="previewHint" class="hint">Nhấn "Xem trước ảnh" để chụp thử với các tham số trên.</div>
       <img id="previewImg" alt="Camera preview">
     </div>
   </div>
 
-  <!-- 4. MQTT Broker Upload -->
+  <!-- 4. User Account, Server & MQTT Broker -->
   <div class="card">
-    <h2><span>4. Cấu hình MQTT Broker</span><button type="button" class="btn-sec" onclick="testUpload()">Test Gửi Ảnh MQTT</button></h2>
+    <h2><span>4. Tài khoản người dùng &amp; Kết nối Server / MQTT</span><button type="button" class="btn-sec" onclick="testUpload()">Test Gửi Ảnh MQTT</button></h2>
+
+    <div id="deviceAuthStatus" class="status info" style="display:block;margin-top:0;margin-bottom:12px;">Đang kiểm tra trạng thái đăng nhập...</div>
+
     <div class="grid">
       <div>
-        <label for="device_id">Device ID (gửi kèm mỗi ảnh)</label>
-        <input type="text" id="device_id" placeholder="esp-eye-xxxxxx">
+        <label for="server_url">URL Timelapse Server</label>
+        <input type="url" id="server_url" placeholder="http://192.168.1.247:8000" autocapitalize="none" spellcheck="false">
       </div>
       <div>
-        <label for="mqtt_broker">Địa chỉ MQTT Broker (IP / Host / URI)</label>
-        <input type="text" id="mqtt_broker" placeholder="192.168.1.247 hoặc wss://mqtt.sonam.vn">
-        <div class="hint">LAN dùng IP (VD: 192.168.1.247). Qua Cloudflare Tunnel dùng wss://mqtt.sonam.vn</div>
+        <label for="device_id">Device ID</label>
+        <input type="text" id="device_id" placeholder="esp-eye-xxxxxx" autocapitalize="none" spellcheck="false">
       </div>
       <div>
-        <label for="mqtt_port">Cổng MQTT (bỏ qua nếu nhập URI có scheme)</label>
+        <label for="login_user">Tên đăng nhập</label>
+        <input type="text" id="login_user" autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="Tên đăng nhập">
+      </div>
+      <div>
+        <label for="login_pass">Mật khẩu</label>
+        <div class="row" style="flex-wrap:nowrap;gap:6px;">
+          <input type="password" id="login_pass" autocomplete="current-password" placeholder="Mật khẩu">
+          <button type="button" class="btn-sec" id="btnToggleLoginPass" aria-pressed="false" onclick="toggleLoginPass()" style="white-space:nowrap;">Hiện</button>
+        </div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px;margin-bottom:14px;">
+      <button type="button" class="btn-ok" id="btnDeviceLogin" onclick="deviceLogin(false)">Đăng nhập thiết bị</button>
+      <button type="button" class="btn-warn" id="btnDeviceLogout" onclick="deviceLogout()" style="display:none;">Đăng xuất</button>
+    </div>
+
+    <div class="grid">
+      <div>
+        <label for="mqtt_broker">Địa chỉ MQTT Broker</label>
+        <input type="text" id="mqtt_broker" placeholder="192.168.1.247">
+      </div>
+      <div>
+        <label for="mqtt_port">Cổng MQTT</label>
         <input type="number" id="mqtt_port" min="1" max="65535" value="1883">
       </div>
       <div>
-        <label for="mqtt_topic">Topic Prefix (mặc định: timelapse)</label>
+        <label for="mqtt_topic">Topic Prefix</label>
         <input type="text" id="mqtt_topic" placeholder="timelapse">
-        <div class="hint">Ảnh được publish lên: &lt;prefix&gt;/&lt;device_id&gt;/image</div>
       </div>
       <div>
-        <label for="auth_mode">Phương thức xác thực</label>
+        <label for="auth_mode">Xác thực bổ sung MQTT Broker</label>
         <select id="auth_mode" onchange="toggleAuthFields()">
-          <option value="0">Không xác thực</option>
-          <option value="1">Token (trong payload)</option>
+          <option value="0">Mặc định</option>
+          <option value="1">Token thủ công</option>
           <option value="2">Username + Password (MQTT Broker)</option>
         </select>
       </div>
     </div>
     <div id="authTokenWrap" style="margin-top:10px;display:none;">
       <label for="auth_token">Token</label>
-      <input type="password" id="auth_token" placeholder="Nhập token (để trống nếu giữ token đã lưu)">
-      <div class="hint" id="tokenHint"></div>
+      <input type="password" id="auth_token" placeholder="Token">
     </div>
     <div id="authBasicWrap" class="grid" style="margin-top:10px;display:none;">
       <div>
-        <label for="auth_user">MQTT Username</label>
+        <label for="auth_user">MQTT Broker Username</label>
         <input type="text" id="auth_user" placeholder="username">
       </div>
       <div>
-        <label for="auth_pass">MQTT Password</label>
-        <input type="password" id="auth_pass" placeholder="Nhập mật khẩu (để trống nếu giữ mật khẩu đã lưu)">
-        <div class="hint" id="authPassHint"></div>
+        <label for="auth_pass">MQTT Broker Password</label>
+        <input type="password" id="auth_pass" placeholder="Mật khẩu">
       </div>
     </div>
     <div class="checks">
-      <label class="chk"><input type="checkbox" id="allow_insecure_tls" checked> Bỏ qua xác minh chứng chỉ MQTTS/TLS (self-signed)</label>
+      <label class="chk"><input type="checkbox" id="allow_insecure_tls" checked> Bỏ qua xác minh chứng chỉ HTTPS/MQTTS/TLS</label>
     </div>
-    <div class="hint" style="margin-top:6px;">Khi gửi MQTT thất bại, thiết bị tự động thử lại 3 lần với độ trễ 2s - 4s - 8s.</div>
     <div id="uploadStatus" class="status"></div>
   </div>
 
@@ -250,10 +269,35 @@ function showStatus(elId, type, msg) {
   el.textContent = msg;
 }
 
+let deviceTokenSet = false;
+
 function toggleAuthFields() {
   const m = $('auth_mode').value;
   $('authTokenWrap').style.display = (m === '1') ? 'block' : 'none';
   $('authBasicWrap').style.display = (m === '2') ? 'grid' : 'none';
+}
+
+function toggleLoginPass() {
+  const inp = $('login_pass');
+  const btn = $('btnToggleLoginPass');
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+  btn.textContent = show ? 'Ẩn' : 'Hiện';
+}
+
+function renderDeviceAuthUi(c) {
+  deviceTokenSet = !!c.device_token_set;
+  if (deviceTokenSet) {
+    showStatus('deviceAuthStatus', 'ok', `Đã đăng nhập: "${c.device_user || '(user)'}"`);
+    $('btnDeviceLogout').style.display = 'inline-block';
+    if (c.device_user && !$('login_user').value) {
+      $('login_user').value = c.device_user;
+    }
+  } else {
+    showStatus('deviceAuthStatus', 'info', 'Chưa đăng nhập thiết bị.');
+    $('btnDeviceLogout').style.display = 'none';
+  }
 }
 
 async function loadConfig() {
@@ -262,19 +306,21 @@ async function loadConfig() {
     const c = await r.json();
     $('sysInfo').textContent = `Device ID: ${c.device_id} | PSRAM: ${Math.round(c.psram_bytes/1024)} KB | FW v${c.firmware_version}`;
     $('wifi_ssid').value = c.wifi_ssid || '';
-    $('wifiPassHint').textContent = c.wifi_pass_set ? 'Đã có mật khẩu WiFi được lưu.' : 'Chưa lưu mật khẩu WiFi.';
+    $('server_url').value = c.server_url || '';
     $('device_id').value = c.device_id || '';
+    if (c.device_user) $('login_user').value = c.device_user;
+    renderDeviceAuthUi(c);
+
     $('mqtt_broker').value = c.mqtt_broker || '';
     $('mqtt_port').value = c.mqtt_port || 1883;
     $('mqtt_topic').value = c.mqtt_topic || 'timelapse';
     $('auth_mode').value = String(c.auth_mode ?? 0);
-    $('tokenHint').textContent = c.auth_token_set ? 'Đã có token được lưu.' : '';
     $('auth_user').value = c.auth_user || '';
-    $('authPassHint').textContent = c.auth_pass_set ? 'Đã có mật khẩu được lưu.' : '';
     $('allow_insecure_tls').checked = !!c.allow_insecure_tls;
 
     $('interval_sec').value = c.interval_sec || 60;
     $('warmup_ms').value = Math.max(2000, c.warmup_ms || 2500);
+    $('deep_sleep_enabled').checked = (c.deep_sleep_enabled !== false);
 
     $('framesize').value = String(c.framesize ?? 13);
     $('quality').value = c.quality ?? 12;
@@ -339,6 +385,7 @@ function collectParams() {
   p.set('wifi_ssid', $('wifi_ssid').value.trim());
   p.set('wifi_pass', $('wifi_pass').value);
   p.set('clear_wifi_pass', $('clear_wifi_pass').checked ? '1' : '0');
+  p.set('server_url', $('server_url').value.trim());
   p.set('device_id', $('device_id').value.trim());
   p.set('mqtt_broker', $('mqtt_broker').value.trim());
   p.set('mqtt_port', $('mqtt_port').value || '1883');
@@ -350,6 +397,7 @@ function collectParams() {
   p.set('allow_insecure_tls', $('allow_insecure_tls').checked ? '1' : '0');
   p.set('interval_sec', $('interval_sec').value);
   p.set('warmup_ms', String(warmup));
+  p.set('deep_sleep_enabled', $('deep_sleep_enabled').checked ? '1' : '0');
   p.set('framesize', $('framesize').value);
   p.set('quality', $('quality').value);
   p.set('brightness', $('brightness').value);
@@ -390,13 +438,8 @@ function previewCamera() {
   const p = collectParams();
   p.set('_t', String(Date.now()));
   const img = $('previewImg');
-  $('previewHint').textContent = 'Đang chụp ảnh xem trước...';
   img.onload = () => {
     img.style.display = 'block';
-    $('previewHint').textContent = 'Ảnh xem trước cập nhật lúc ' + new Date().toLocaleTimeString();
-  };
-  img.onerror = () => {
-    $('previewHint').textContent = 'Không thể chụp ảnh xem trước!';
   };
   img.src = '/api/preview?' + p.toString();
 }
@@ -421,8 +464,65 @@ async function saveConfig(quiet) {
   }
 }
 
+async function deviceLogin(silentIfAlreadySet) {
+  const user = $('login_user').value.trim();
+  const pass = $('login_pass').value;
+  if (silentIfAlreadySet && deviceTokenSet && !pass) {
+    return true;
+  }
+  if (!user || !pass) {
+    showStatus('deviceAuthStatus', 'err', 'Vui lòng nhập Tên đăng nhập và Mật khẩu user để đăng nhập thiết bị.');
+    return false;
+  }
+  if (!$('wifi_ssid').value.trim()) {
+    showStatus('deviceAuthStatus', 'err', 'Vui lòng chọn/nhập mạng WiFi trước khi đăng nhập thiết bị.');
+    return false;
+  }
+  const btn = $('btnDeviceLogin');
+  btn.disabled = true;
+  showStatus('deviceAuthStatus', 'info', 'Đang đăng nhập thiết bị...');
+  const p = collectParams();
+  p.set('username', user);
+  p.set('password', pass);
+  try {
+    const r = await fetch('/api/device/login', { method: 'POST', body: p });
+    const d = await r.json();
+    if (d.ok) {
+      $('login_pass').value = '';
+      deviceTokenSet = true;
+      showStatus('deviceAuthStatus', 'ok', `Đã đăng nhập: "${d.username}" (${d.device_id})`);
+      $('btnDeviceLogout').style.display = 'inline-block';
+      return true;
+    } else {
+      showStatus('deviceAuthStatus', 'err', 'Đăng nhập thất bại: ' + (d.error || 'Lỗi không xác định'));
+      return false;
+    }
+  } catch (e) {
+    showStatus('deviceAuthStatus', 'err', 'Lỗi kết nối khi đăng nhập: ' + e.message);
+    return false;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function deviceLogout() {
+  try {
+    const r = await fetch('/api/device/logout', { method: 'POST' });
+    if (r.ok) {
+      deviceTokenSet = false;
+      $('login_pass').value = '';
+      renderDeviceAuthUi({ device_token_set: false, device_user: '' });
+    }
+  } catch (e) {
+    showStatus('deviceAuthStatus', 'err', 'Lỗi xóa token: ' + e.message);
+  }
+}
+
 async function testUpload() {
   if (!await saveConfig(true)) return;
+  if (!deviceTokenSet && $('login_user').value.trim() && $('login_pass').value) {
+    if (!await deviceLogin(false)) return;
+  }
   showStatus('uploadStatus', 'info', 'Đang kết nối WiFi (nếu cần), chụp ảnh và gửi thử qua MQTT...');
   try {
     const r = await fetch('/api/upload/test', { method: 'POST' });
@@ -447,7 +547,19 @@ async function saveAndStart() {
     return;
   }
   if (!await saveConfig(true)) return;
-  showStatus('globalStatus', 'info', 'Đang khởi động lại sang chế độ Timelapse Deep Sleep...');
+  if (!deviceTokenSet || ($('login_user').value.trim() && $('login_pass').value)) {
+    if ($('login_user').value.trim() && $('login_pass').value) {
+      if (!await deviceLogin(false)) return;
+    } else if (!deviceTokenSet && $('auth_mode').value === '0') {
+      showStatus('globalStatus', 'err', 'Thiết bị chưa đăng nhập tài khoản user! Vui lòng nhập User + Mật khẩu ở mục 4.');
+      return;
+    }
+  }
+  const sec = parseInt($('interval_sec').value || '60', 10);
+  const useDs = $('deep_sleep_enabled').checked && sec >= 10;
+  showStatus('globalStatus', 'info',
+    useDs ? 'Đang khởi động lại sang chế độ Timelapse Deep Sleep...'
+          : 'Đang khởi động lại sang chế độ Timelapse tiết kiệm năng lượng (không Deep Sleep)...');
   try {
     await fetch('/api/start', { method: 'POST' });
     showStatus('globalStatus', 'ok', 'Thiết bị đang chuyển sang chế độ Timelapse. Nhấn giữ nút cạnh bên (GPIO15) để quay lại chế độ cài đặt.');

@@ -69,6 +69,7 @@ static void enterDeepSleep(uint32_t intervalSec, uint32_t cycleStartMs) {
                            : 1000000ULL;
 
     // Allow waking up anytime via side button (GPIO15 active LOW)
+    esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
     esp_sleep_enable_ext0_wakeup(RESET_BUTTON_GPIO, 0);
     esp_sleep_enable_timer_wakeup(sleepUs);
 
@@ -76,6 +77,60 @@ static void enterDeepSleep(uint32_t intervalSec, uint32_t cycleStartMs) {
                   sleepUs / 1e6, (unsigned)intervalSec);
     Serial.flush();
     esp_deep_sleep_start();
+}
+
+static bool shouldUseDeepSleep(const AppConfig& cfg) {
+    return cfg.deep_sleep_enabled && cfg.interval_sec >= NO_SLEEP_INTERVAL_THRESHOLD_S;
+}
+
+static void waitLowPowerUntilNextCycle(AppConfig& cfg, uint32_t cycleStartMs) {
+    digitalWrite(LED_RED_GPIO, LOW);
+    digitalWrite(LED_WHITE_GPIO, LOW);
+
+    uint64_t intervalMs = (uint64_t)cfg.interval_sec * 1000ULL;
+    uint64_t elapsedMs = (uint64_t)(millis() - cycleStartMs);
+    uint64_t remainMs = (intervalMs > elapsedMs) ? (intervalMs - elapsedMs) : 0;
+
+    if (remainMs >= 500) {
+        // Shut down OV2640 + 20MHz XCLK during idle wait (~45 mA saved)
+        cameraDeinit();
+    }
+
+    if (remainMs >= LIGHT_SLEEP_MIN_MS) {
+        // Long idle without deep sleep: turn off WiFi radio and enter ESP32 Light Sleep (~1-2 mA)
+        WiFi.disconnect(false);
+        WiFi.mode(WIFI_OFF);
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+        esp_sleep_enable_ext0_wakeup(RESET_BUTTON_GPIO, 0);
+        esp_sleep_enable_timer_wakeup(remainMs * 1000ULL);
+        Serial.printf("[LPWR] Light sleep %.2f s (WiFi/Cam OFF)\n", remainMs / 1000.0);
+        Serial.flush();
+        esp_light_sleep_start();
+        esp_sleep_wakeup_cause_t lc = esp_sleep_get_wakeup_cause();
+        esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+        if (lc == ESP_SLEEP_WAKEUP_EXT0) {
+            switchToApPortal(cfg, "EXT0 reset button wake from light sleep");
+        }
+        return;
+    }
+
+    if (remainMs > 50) {
+        // Short idle (< 4s, e.g. < 10s capture intervals): keep WiFi associated in
+        // MAX_MODEM sleep and drop CPU to 80 MHz to avoid reconnect energy spikes.
+        WiFi.setSleep(WIFI_PS_MAX_MODEM);
+        setCpuFrequencyMhz(80);
+        Serial.printf("[LPWR] Modem-sleep + 80MHz wait %.2f s (Cam OFF)\n", remainMs / 1000.0);
+        uint32_t waitStart = millis();
+        while ((uint64_t)(millis() - waitStart) < remainMs) {
+            if (checkResetButtonDuringWait()) {
+                setCpuFrequencyMhz(240);
+                switchToApPortal(cfg, "reset button held during low-power wait");
+            }
+            uint64_t left = remainMs - (uint64_t)(millis() - waitStart);
+            delay((uint32_t)(left > 50 ? 50 : left));
+        }
+        setCpuFrequencyMhz(240);
+    }
 }
 
 static void syncNtpIfNeeded() {
@@ -105,52 +160,29 @@ static void formatTimestamp(String& isoOut, uint64_t& epochOut) {
     }
 }
 
-void setup() {
-    uint32_t cycleStartMs = millis();
-    Serial.begin(115200);
-    delay(50);
-    s_bootCount++;
-
-    initLedsAndButton();
-
-    AppConfig cfg;
-    configLoad(cfg);
-
-    esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
-    Serial.printf("\n[BOOT] #%u | wake_cause=%d | wifi_cfg=%d | force_ap=%d\n",
-                  (unsigned)s_bootCount, (int)wakeCause,
-                  cfg.wifi_configured ? 1 : 0, cfg.force_ap ? 1 : 0);
-
-    // Requirement 1 & 2: Enter AP setup mode when unconfigured, forced, woken by reset button,
-    // or reset button held on power-on.
-    if (wakeCause == ESP_SLEEP_WAKEUP_EXT0) {
-        switchToApPortal(cfg, "EXT0 reset button wake");
-    }
-    if (!cfg.wifi_configured || cfg.force_ap || cfg.wifi_ssid.length() == 0) {
-        switchToApPortal(cfg, "no saved WiFi or AP forced");
-    }
-    if (isResetButtonHeld(RESET_BUTTON_HOLD_MS)) {
-        switchToApPortal(cfg, "reset button held on boot");
-    }
-
-    // ------------------------------------------------------------------------
-    // Timelapse Wake-Capture-Upload-Sleep Cycle
-    // ------------------------------------------------------------------------
+static void runCaptureAndUploadCycle(AppConfig& cfg, uint32_t cycleStartMs) {
+    (void)cycleStartMs;
+    setCpuFrequencyMhz(240);
     digitalWrite(LED_RED_GPIO, HIGH);
 
     if (!cameraInit(cfg)) {
-        Serial.println("[MAIN] Camera init failed; sleeping until next interval.");
-        enterDeepSleep(cfg.interval_sec, cycleStartMs);
+        Serial.println("[MAIN] Camera init failed; waiting until next cycle.");
+        digitalWrite(LED_RED_GPIO, LOW);
+        return;
     }
     uint32_t camStartMs = millis();
 
-    // Start WiFi STA while camera warms up
-    WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false);
-    if (cfg.wifi_pass.length() > 0) {
-        WiFi.begin(cfg.wifi_ssid.c_str(), cfg.wifi_pass.c_str());
+    // Start WiFi STA (if not already connected from short low-power wait) while camera warms up
+    if (WiFi.status() != WL_CONNECTED) {
+        WiFi.mode(WIFI_STA);
+        WiFi.setSleep(false);
+        if (cfg.wifi_pass.length() > 0) {
+            WiFi.begin(cfg.wifi_ssid.c_str(), cfg.wifi_pass.c_str());
+        } else {
+            WiFi.begin(cfg.wifi_ssid.c_str());
+        }
     } else {
-        WiFi.begin(cfg.wifi_ssid.c_str());
+        WiFi.setSleep(false);
     }
 
     // Requirement 5: wait at least cfg.warmup_ms (>= 2000ms) for camera AE/AWB stabilization
@@ -180,8 +212,9 @@ void setup() {
 
     if (WiFi.status() != WL_CONNECTED) {
         // Keep saved WiFi credentials persistently; sleep and retry next cycle
-        Serial.println("[WIFI] Failed to connect (saved credentials preserved). Sleeping.");
-        enterDeepSleep(cfg.interval_sec, cycleStartMs);
+        Serial.println("[WIFI] Failed to connect (saved credentials preserved).");
+        digitalWrite(LED_RED_GPIO, LOW);
+        return;
     }
 
     Serial.printf("[WIFI] Connected IP=%s RSSI=%d dBm\n",
@@ -192,22 +225,25 @@ void setup() {
     // Capture fresh JPEG after >= warmup_ms stabilization
     camera_fb_t* fb = cameraCaptureFresh();
     if (!fb) {
-        Serial.println("[CAM] Capture failed; sleeping.");
-        enterDeepSleep(cfg.interval_sec, cycleStartMs);
+        Serial.println("[CAM] Capture failed.");
+        digitalWrite(LED_RED_GPIO, LOW);
+        return;
     }
 
     String tsIso;
     uint64_t epochSec = 0;
     formatTimestamp(tsIso, epochSec);
 
-    Serial.printf("[CAM] Captured %u bytes | device=%s | ts=%s\n",
-                  (unsigned)fb->len, cfg.device_id.c_str(), tsIso.c_str());
+    Serial.printf("[CAM] Captured %u bytes | device=%s | user=%s | ts=%s\n",
+                  (unsigned)fb->len, cfg.device_id.c_str(),
+                  cfg.device_user.c_str(), tsIso.c_str());
 
-    // Requirement 4: upload with device_id, timestamp, auth, and 3 retries (2s-4s-8s)
+    // Upload with permanent token, device_id, timestamp, and 3 retries (2s-4s-8s)
     UploadResult res = uploadImageWithRetry(
         cfg, fb, tsIso, epochSec, s_bootCount, WiFi.RSSI(), checkResetButtonDuringWait);
 
     cameraReturnFrame(fb);
+    digitalWrite(LED_RED_GPIO, LOW);
 
     if (checkResetButtonDuringWait()) {
         switchToApPortal(cfg, "reset button held during upload");
@@ -220,11 +256,51 @@ void setup() {
         Serial.printf("[UPLOAD] Success on attempt %d (HTTP %d)\n",
                       res.attempts, res.http_status);
     }
+}
 
-    enterDeepSleep(cfg.interval_sec, cycleStartMs);
+void setup() {
+    uint32_t cycleStartMs = millis();
+    Serial.begin(115200);
+    delay(50);
+    s_bootCount++;
+
+    initLedsAndButton();
+
+    AppConfig cfg;
+    configLoad(cfg);
+
+    esp_sleep_wakeup_cause_t wakeCause = esp_sleep_get_wakeup_cause();
+    Serial.printf("\n[BOOT] #%u | wake_cause=%d | wifi_cfg=%d | force_ap=%d | deep_sleep=%d | interval=%u s\n",
+                  (unsigned)s_bootCount, (int)wakeCause,
+                  cfg.wifi_configured ? 1 : 0, cfg.force_ap ? 1 : 0,
+                  cfg.deep_sleep_enabled ? 1 : 0, (unsigned)cfg.interval_sec);
+
+    // Enter AP setup mode when unconfigured, forced, woken by reset button,
+    // or reset button held on power-on.
+    if (wakeCause == ESP_SLEEP_WAKEUP_EXT0) {
+        switchToApPortal(cfg, "EXT0 reset button wake");
+    }
+    if (!cfg.wifi_configured || cfg.force_ap || cfg.wifi_ssid.length() == 0) {
+        switchToApPortal(cfg, "no saved WiFi or AP forced");
+    }
+    if (isResetButtonHeld(RESET_BUTTON_HOLD_MS)) {
+        switchToApPortal(cfg, "reset button held on boot");
+    }
+
+    while (true) {
+        runCaptureAndUploadCycle(cfg, cycleStartMs);
+
+        if (shouldUseDeepSleep(cfg)) {
+            enterDeepSleep(cfg.interval_sec, cycleStartMs);
+        }
+
+        waitLowPowerUntilNextCycle(cfg, cycleStartMs);
+        s_bootCount++;
+        cycleStartMs = millis();
+    }
 }
 
 void loop() {
-    // Deep sleep runs in setup(); loop is unused
+    // Cycle loop runs inside setup(); loop is unused
     delay(1000);
 }

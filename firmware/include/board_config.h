@@ -38,9 +38,11 @@
 #define AP_SUBNET_MASK         255, 255, 255, 0
 
 // Operational Limits & Defaults
-#define MIN_INTERVAL_SEC       5
-#define MAX_INTERVAL_SEC       86400
-#define DEFAULT_INTERVAL_SEC   60
+#define MIN_INTERVAL_SEC              5
+#define MAX_INTERVAL_SEC              86400
+#define DEFAULT_INTERVAL_SEC          60
+#define NO_SLEEP_INTERVAL_THRESHOLD_S 10   // Intervals < 10s skip deep sleep
+#define LIGHT_SLEEP_MIN_MS            4000 // Use esp_light_sleep_start when idle >= 4s
 
 #define MIN_WARMUP_MS          2000        // Minimum 2s required for AE/AWB settle
 #define MAX_WARMUP_MS          30000
@@ -53,5 +55,6 @@
 #define MQTT_PUBLISH_TIMEOUT_MS 20000
 #define DEFAULT_MQTT_PORT       1883
 #define DEFAULT_MQTT_TOPIC      "timelapse"
+#define DEFAULT_SERVER_PORT     8000
 
-#define FIRMWARE_VERSION       "1.1.0"
+#define FIRMWARE_VERSION       "1.2.0"

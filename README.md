@@ -29,6 +29,12 @@ flowchart LR
 - **Cài đặt tham số Camera & Xem trước trực tiếp**:
   - Tùy chỉnh chu kỳ chụp (`interval_sec`: 5s – 86400s), độ phân giải (`UXGA 1600x1200` đến `QVGA 320x240`), chất lượng JPEG (`4..63`), độ sáng, tương phản, bão hòa, AE level, cân bằng trắng, hiệu ứng màu, gain ceiling, lật ảnh (`H-Mirror`, `V-Flip`), AWB/AEC/AGC, sửa méo ống kính...
   - Hỗ trợ nút **Xem trước ảnh** (`/api/preview`) và **Test Gửi Ảnh MQTT** (`/api/upload/test`) trước khi chạy chính thức.
+- **Đăng nhập 1 lần trên thiết bị (Token vĩnh viễn)**:
+  - Nhập `URL Timelapse Server` (tự suy luận `http://<mqtt_host>:8000` nếu để trống trong LAN), `Tên đăng nhập` + `Mật khẩu` của user sở hữu thiết bị và bấm **Đăng nhập & Lưu Token vĩnh viễn**.
+  - Server cấp token vĩnh viễn gắn với `(username, device_id)`; thiết bị lưu token trong NVS (không lưu mật khẩu) và tự động gửi kèm mọi ảnh qua MQTT mà không cần đăng nhập lại.
+- **Tùy chọn Deep Sleep & Chế độ tiết kiệm năng lượng khi chu kỳ < 10s**:
+  - Hỗ trợ tùy chọn **Ngủ sâu (Deep Sleep) giữa 2 chu kỳ chụp** (mặc định bật).
+  - Nếu tắt Deep Sleep **hoặc** chu kỳ chụp **dưới 10 giây** (`< 10s`), thiết bị bỏ qua Deep Sleep và tự động tối ưu năng lượng: tắt LED và tắt camera (`esp_camera_deinit` + dừng XCLK 20MHz) giữa các lần chụp; dùng `esp_light_sleep_start()` (tắt WiFi, ~1–2 mA) khi thời gian chờ ≥ 4s, hoặc `WIFI_PS_MAX_MODEM` + hạ xung CPU 80 MHz khi thời gian chờ < 4s.
 - **Upload qua MQTT QoS 1 & Retry 2s – 4s – 8s**:
   - Cấu hình linh hoạt địa chỉ **MQTT Broker** trên web (`192.168.x.x`, `host:port`, `mqtt://...`, `mqtts://...`, `ws://...`, `wss://...`), cổng (mặc định `1883`), topic prefix (mặc định `timelapse`).
   - Hỗ trợ xác thực **Token** (trong payload JSON) hoặc **Username + Password** (MQTT Broker), đồng thời hỗ trợ TLS/WSS (bao gồm SNI cho Cloudflare Tunnel và tùy chọn bỏ qua xác minh chứng chỉ self-signed).
@@ -41,7 +47,10 @@ flowchart LR
 ### 2. Mosquitto & Timelapse Server (`mosquitto/`, `server/`)
 - **Eclipse Mosquitto**: Hỗ trợ đồng thời MQTT TCP (`1883`) và MQTT over WebSocket (`9001`).
 - **FastAPI Server**:
-  - Subscribe topic `timelapse/+/image` để nhận ảnh tự động từ nhiều thiết bị ESP-EYE (vẫn giữ endpoint HTTP `POST /api/upload` dự phòng).
+  - **Đa người dùng & Phân quyền Admin**:
+    - Hỗ trợ đăng nhập web dashboard theo từng tài khoản (`POST /api/auth/login`). Mỗi `device_id` là duy nhất toàn hệ thống (`devices.json`); mọi user (kể cả Admin) chỉ xem và quản lý được thiết bị, ảnh, video và token của chính mình.
+    - Tài khoản **Admin** (mặc định `admin` / `admin`, cấu hình qua `TIMELAPSE_ADMIN_USER` & `TIMELAPSE_ADMIN_PASS`) có trang `/manage` riêng để **tạo mới / xóa user** và quản lý thiết bị của chính Admin.
+  - Subscribe topic `timelapse/+/image` để nhận ảnh tự động từ nhiều thiết bị ESP-EYE (vẫn giữ endpoint HTTP `POST /api/upload` dự phòng), định danh đúng user sở hữu thông qua **token vĩnh viễn** của thiết bị.
   - Tự động quy đổi `timestamp` sang **múi giờ hiện tại** của trình duyệt trên Dashboard và khi gắn timestamp lên video.
   - **Web Dashboard**:
     - Xem danh sách thiết bị, ảnh đã chụp có **phân trang (mặc định 10 ảnh/trang, tùy chọn 10/20/50/100)**.
@@ -192,11 +201,14 @@ Cloudflare Tunnel không chuyển tiếp trực tiếp raw TCP cổng `1883` cho
 
 | Biến môi trường | Mặc định | Mô tả |
 |---|---|---|
-| `TIMELAPSE_DATA_DIR` | `./server/data` | Thư mục lưu ảnh, `metadata.jsonl` và video `.mp4` |
+| `TIMELAPSE_DATA_DIR` | `./server/data` | Thư mục lưu người dùng, token, ảnh, `metadata.jsonl` và video `.mp4` |
+| `TIMELAPSE_ADMIN_USER` | `admin` | Tên đăng nhập tài khoản Admin khởi tạo mặc định |
+| `TIMELAPSE_ADMIN_PASS` | `admin` | Mật khẩu tài khoản Admin khởi tạo mặc định |
+| `TIMELAPSE_ALLOW_ANONYMOUS_UPLOAD` | `false` | Cho phép nhận ảnh không cần token thiết bị (chỉ dùng khi test) |
 | `TIMELAPSE_MQTT_ENABLED` | `true` | Bật/tắt MQTT subscriber |
 | `TIMELAPSE_MQTT_BROKER` | `localhost` | Địa chỉ MQTT broker mà server kết nối tới |
 | `TIMELAPSE_MQTT_PORT` | `1883` | Cổng MQTT broker |
-| `TIMELAPSE_MQTT_TOPIC` | `timelapse/+/image` | Topic subscribe ảnh |
+| `TIMELAPSE_MQTT_TOPIC` | `+/+/image` | Topic subscribe ảnh (khớp mọi `<prefix>/<device_id>/image`) |
 | `TIMELAPSE_MQTT_USER` | `""` | Username kết nối MQTT broker (nếu có) |
 | `TIMELAPSE_MQTT_PASS` | `""` | Password kết nối MQTT broker (nếu có) |
 | `TIMELAPSE_AUTH_TOKEN` | `""` | Nếu đặt, yêu cầu token khớp trong payload MQTT (`token`) hoặc header HTTP `Authorization: Bearer <token>` |
@@ -253,9 +265,15 @@ pio device monitor -d firmware -b 115200
   *(Server cũng hỗ trợ nhận payload JPEG thô trực tiếp nếu test bằng `mosquitto_pub -f image.jpg` và tự lấy `device_id` từ topic.)*
 
 ### Các endpoint HTTP chính trên Server
-- `GET /` — Giao diện Web Dashboard
+- `GET /` — Trang Dashboard Timelapse (xem ảnh, xóa ảnh, ghép & phát video MP4)
+- `GET /manage` (alias `GET /admin`) — Trang riêng quản lý User (Admin), quản lý thiết bị theo từng user và thu hồi token thiết bị
 - `GET /api/server/info` — Trạng thái MQTT và cấu hình xác thực của server
-- `POST /api/upload` (và alias `POST /`) — Endpoint HTTP dự phòng nhận `multipart/form-data`
+- `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/password` — Đăng nhập / đăng xuất / đổi mật khẩu web session
+- `GET /api/users`, `POST /api/users`, `DELETE /api/users/{username}` — Admin xem, tạo và xóa user
+- `POST /api/device/login` — Thiết bị ESP-EYE đăng nhập 1 lần để nhận token vĩnh viễn
+- `GET /api/device-tokens`, `DELETE /api/device-tokens/{token_id}` — Xem và thu hồi token thiết bị
+- `DELETE /api/devices/{device_id}` — Xóa thiết bị (gồm toàn bộ ảnh, video và token của thiết bị đó)
+- `POST /api/upload` (và alias `POST /`) — Endpoint HTTP dự phòng nhận `multipart/form-data` (kèm `Authorization: Bearer <device_token>`)
 - `GET /api/devices` — Danh sách thiết bị
 - `GET /api/devices/{device_id}/frames?page=1&page_size=10` — Danh sách ảnh phân trang
 - `DELETE /api/devices/{device_id}/frames/{filename}` — Xóa 1 ảnh

@@ -5,8 +5,10 @@
 #include "web_ui.h"
 
 #include <DNSServer.h>
+#include <HTTPClient.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <time.h>
 
 static WebServer s_server(80);
@@ -33,6 +35,12 @@ static void applyArgsToConfig(AppConfig& target, bool updateSecrets) {
         String id = s_server.arg("device_id");
         id.trim();
         if (id.length() > 0) target.device_id = id;
+    }
+    if (s_server.hasArg("server_url")) {
+        String su = s_server.arg("server_url");
+        su.trim();
+        while (su.endsWith("/")) su.remove(su.length() - 1);
+        target.server_url = su;
     }
     if (s_server.hasArg("mqtt_broker")) {
         target.mqtt_broker = s_server.arg("mqtt_broker");
@@ -75,6 +83,9 @@ static void applyArgsToConfig(AppConfig& target, bool updateSecrets) {
         target.warmup_ms = (uint32_t)s_server.arg("warmup_ms").toInt();
         if (target.warmup_ms < MIN_WARMUP_MS) target.warmup_ms = MIN_WARMUP_MS;
         if (target.warmup_ms > MAX_WARMUP_MS) target.warmup_ms = MAX_WARMUP_MS;
+    }
+    if (s_server.hasArg("deep_sleep_enabled")) {
+        target.deep_sleep_enabled = s_server.arg("deep_sleep_enabled") == "1";
     }
 
     if (s_server.hasArg("framesize")) target.framesize = (uint8_t)s_server.arg("framesize").toInt();
@@ -255,6 +266,160 @@ static void handleUploadTest() {
     s_server.send(200, "application/json", out);
 }
 
+static String resolveEffectiveServerUrl(const AppConfig& cfg) {
+    String url = cfg.server_url;
+    url.trim();
+    while (url.endsWith("/")) url.remove(url.length() - 1);
+    if (url.length() > 0) {
+        if (url.indexOf("://") < 0) {
+            url = "http://" + url;
+        }
+        return url;
+    }
+
+    String broker = cfg.mqtt_broker;
+    broker.trim();
+    if (broker.length() == 0) return "";
+    if (broker.startsWith("wss://") || broker.startsWith("mqtts://")) {
+        return "";
+    }
+    if (broker.startsWith("mqtt://")) broker = broker.substring(7);
+    else if (broker.startsWith("ws://")) broker = broker.substring(5);
+    int slashIdx = broker.indexOf('/');
+    if (slashIdx >= 0) broker = broker.substring(0, slashIdx);
+    int colonIdx = broker.indexOf(':');
+    if (colonIdx > 0) broker = broker.substring(0, colonIdx);
+    if (broker.length() == 0) return "";
+    return "http://" + broker + ":" + String(DEFAULT_SERVER_PORT);
+}
+
+static String extractJsonStringField(const String& json, const char* key) {
+    String pattern = String("\"") + key + "\"";
+    int keyIdx = json.indexOf(pattern);
+    if (keyIdx < 0) return "";
+    int colonIdx = json.indexOf(':', keyIdx + pattern.length());
+    if (colonIdx < 0) return "";
+    int pos = colonIdx + 1;
+    while (pos < (int)json.length() && (json.charAt(pos) == ' ' || json.charAt(pos) == '\t')) {
+        pos++;
+    }
+    if (pos >= (int)json.length() || json.charAt(pos) != '"') return "";
+    pos++;
+    String out;
+    while (pos < (int)json.length()) {
+        char c = json.charAt(pos++);
+        if (c == '\\' && pos < (int)json.length()) {
+            char next = json.charAt(pos++);
+            if (next == 'n') out += '\n';
+            else if (next == 'r') out += '\r';
+            else if (next == 't') out += '\t';
+            else out += next;
+        } else if (c == '"') {
+            return out;
+        } else {
+            out += c;
+        }
+    }
+    return "";
+}
+
+static void handleDeviceLogin() {
+    applyArgsToConfig(*s_cfg, true);
+
+    String username = s_server.arg("username");
+    username.trim();
+    String password = s_server.arg("password");
+
+    if (username.length() == 0 || password.length() == 0) {
+        s_server.send(400, "application/json",
+                      "{\"ok\":false,\"error\":\"Vui long nhap ten dang nhap va mat khau\"}");
+        return;
+    }
+
+    String baseUrl = resolveEffectiveServerUrl(*s_cfg);
+    if (baseUrl.length() == 0) {
+        s_server.send(400, "application/json",
+                      "{\"ok\":false,\"error\":\"Vui long nhap URL Timelapse Server (VD: http://192.168.1.247:8000 hoac https://tl.yourdomain.com)\"}");
+        return;
+    }
+
+    if (WiFi.status() != WL_CONNECTED) {
+        if (!connectStaAlongsideAp(s_cfg->wifi_ssid, s_cfg->wifi_pass, 12000)) {
+            s_server.send(200, "application/json",
+                          "{\"ok\":false,\"error\":\"Khong ket noi duoc WiFi STA de dang nhap server\"}");
+            return;
+        }
+    }
+
+    String loginUrl = baseUrl + "/api/device/login";
+    String reqBody = "{\"username\":\"" + jsonEscape(username) +
+                     "\",\"password\":\"" + jsonEscape(password) +
+                     "\",\"device_id\":\"" + jsonEscape(s_cfg->device_id) + "\"}";
+
+    HTTPClient http;
+    WiFiClient plainClient;
+    WiFiClientSecure tlsClient;
+    bool began = false;
+    if (loginUrl.startsWith("https://")) {
+        if (s_cfg->allow_insecure_tls) {
+            tlsClient.setInsecure();
+        }
+        began = http.begin(tlsClient, loginUrl);
+    } else {
+        began = http.begin(plainClient, loginUrl);
+    }
+
+    if (!began) {
+        s_server.send(200, "application/json",
+                      "{\"ok\":false,\"error\":\"URL Timelapse Server khong hop le\"}");
+        return;
+    }
+
+    http.setTimeout(HTTP_TIMEOUT_MS);
+    http.addHeader("Content-Type", "application/json");
+    int code = http.POST(reqBody);
+    String respBody = http.getString();
+    http.end();
+
+    if (code == 200) {
+        String tok = extractJsonStringField(respBody, "token");
+        String respUser = extractJsonStringField(respBody, "username");
+        String respDev = extractJsonStringField(respBody, "device_id");
+        if (tok.length() == 0) {
+            s_server.send(200, "application/json",
+                          "{\"ok\":false,\"error\":\"Server khong tra ve token hop le\"}");
+            return;
+        }
+        s_cfg->device_user = respUser.length() > 0 ? respUser : username;
+        s_cfg->device_token = tok;
+        if (respDev.length() > 0) s_cfg->device_id = respDev;
+        configSave(*s_cfg);
+        configLoad(*s_cfg);
+
+        String out = "{\"ok\":true,\"username\":\"" + jsonEscape(s_cfg->device_user) +
+                     "\",\"device_id\":\"" + jsonEscape(s_cfg->device_id) + "\"}";
+        s_server.send(200, "application/json", out);
+        return;
+    }
+
+    String detail = extractJsonStringField(respBody, "detail");
+    if (detail.length() == 0) {
+        detail = (code <= 0)
+                     ? ("Khong ket noi duoc server (" + http.errorToString(code) + ")")
+                     : ("HTTP " + String(code));
+    }
+    String out = "{\"ok\":false,\"http_status\":" + String(code) +
+                 ",\"error\":\"" + jsonEscape(detail) + "\"}";
+    s_server.send(200, "application/json", out);
+}
+
+static void handleDeviceLogout() {
+    s_cfg->device_user = "";
+    s_cfg->device_token = "";
+    configSave(*s_cfg);
+    s_server.send(200, "application/json", "{\"ok\":true}");
+}
+
 static void handleStart() {
     s_cfg->wifi_configured = true;
     s_cfg->force_ap = false;
@@ -305,6 +470,8 @@ void runConfigPortal(AppConfig& cfg) {
     s_server.on("/api/wifi/test", HTTP_POST, handleWifiTest);
     s_server.on("/api/preview", HTTP_GET, handlePreview);
     s_server.on("/api/upload/test", HTTP_POST, handleUploadTest);
+    s_server.on("/api/device/login", HTTP_POST, handleDeviceLogin);
+    s_server.on("/api/device/logout", HTTP_POST, handleDeviceLogout);
     s_server.on("/api/start", HTTP_POST, handleStart);
     s_server.onNotFound(handleNotFound);
     s_server.begin();
