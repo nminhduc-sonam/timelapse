@@ -813,6 +813,9 @@ class TimelapseRequest(BaseModel):
 class DeleteFramesRequest(BaseModel):
     filenames: list[str] = Field(default_factory=list)
     delete_all: bool = False
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    tz_offset_minutes: Optional[int] = Field(default=None, ge=-840, le=840)
 
 
 class LoginRequest(BaseModel):
@@ -1498,7 +1501,48 @@ def delete_frames_bulk(
     frames_dir = dev_dir / "frames"
     deleted_names: set[str] = set()
 
-    if req.delete_all:
+    # Validate time-range parameters when provided
+    start_dt: Optional[datetime] = None
+    end_dt: Optional[datetime] = None
+    if req.start_time and req.start_time.strip():
+        start_dt = parse_iso_to_utc(req.start_time, tz_offset_minutes=req.tz_offset_minutes)
+        if start_dt is None:
+            raise HTTPException(status_code=400, detail="Invalid start_time format")
+    if req.end_time and req.end_time.strip():
+        end_dt = parse_iso_to_utc(req.end_time, tz_offset_minutes=req.tz_offset_minutes)
+        if end_dt is None:
+            raise HTTPException(status_code=400, detail="Invalid end_time format")
+    if start_dt is not None and end_dt is not None and start_dt > end_dt:
+        raise HTTPException(status_code=400, detail="start_time must be earlier than or equal to end_time")
+
+    use_time_range = start_dt is not None or end_dt is not None
+
+    if use_time_range:
+        # Load metadata map once for time-based lookup
+        meta_map: dict[str, dict[str, Any]] = {}
+        meta_file = dev_dir / "metadata.jsonl"
+        if meta_file.exists():
+            for line in meta_file.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    rec = json.loads(line)
+                    if "filename" in rec:
+                        meta_map[rec["filename"]] = rec
+                except json.JSONDecodeError:
+                    continue
+        if frames_dir.exists():
+            for p in sorted(frames_dir.iterdir()):
+                if not p.is_file():
+                    continue
+                frame_dt = get_frame_utc_datetime(p, meta_map)
+                if start_dt is not None and frame_dt < start_dt:
+                    continue
+                if end_dt is not None and frame_dt > end_dt:
+                    continue
+                p.unlink()
+                deleted_names.add(p.name)
+    elif req.delete_all:
         if frames_dir.exists():
             for p in frames_dir.iterdir():
                 if p.is_file():
@@ -1801,6 +1845,7 @@ dialog p{color:var(--muted);margin:0 0 14px;font-size:0.92rem;}
             </select>
           </label>
           <button type="button" class="danger" id="btnDelSelected" disabled>Xóa đã chọn (0)</button>
+          <button type="button" class="danger" id="btnDelTimeRange">Xóa theo khoảng thời gian</button>
           <button type="button" class="danger" id="btnDelAll" disabled>Xóa tất cả ảnh</button>
         </div>
       </div>
@@ -1898,6 +1943,25 @@ dialog p{color:var(--muted);margin:0 0 14px;font-size:0.92rem;}
     </section>
   </main>
 </div>
+
+<!-- Delete by Time Range Dialog -->
+<dialog id="delTimeRangeDialog" aria-labelledby="delTimeRangeTitle">
+  <h1 id="delTimeRangeTitle">Xóa ảnh theo khoảng thời gian</h1>
+  <p style="color:var(--muted);font-size:0.92rem;margin:0 0 14px;">Chọn khoảng thời gian muốn xóa. Để trống một đầu nghĩa là không giới hạn đầu đó.</p>
+  <div class="field">
+    <label for="delFromTime">Từ</label>
+    <input type="datetime-local" id="delFromTime" step="1">
+  </div>
+  <div class="field">
+    <label for="delToTime">Đến</label>
+    <input type="datetime-local" id="delToTime" step="1">
+  </div>
+  <div id="delTimeRangeMsg" class="status-msg err" role="status" aria-live="polite"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px;">
+    <button type="button" class="sec" id="btnCancelDelTimeRange">Hủy</button>
+    <button type="button" class="danger" id="btnConfirmDelTimeRange">Xóa ảnh</button>
+  </div>
+</dialog>
 
 <!-- Accessible Confirmation Dialog -->
 <dialog id="confirmDialog" aria-labelledby="confirmTitle">
@@ -2336,6 +2400,63 @@ $('btnDelAll').addEventListener('click', () => {
     });
     if (r.ok) { currentPage = 1; await loadDevices(); }
   });
+});
+
+$('btnDelTimeRange').addEventListener('click', () => {
+  const sel = selectedDeviceParts();
+  if (!sel) return;
+  $('delFromTime').value = '';
+  $('delToTime').value = '';
+  $('delTimeRangeMsg').textContent = '';
+  $('delTimeRangeDialog').showModal();
+});
+
+$('btnCancelDelTimeRange').addEventListener('click', () => $('delTimeRangeDialog').close());
+
+$('btnConfirmDelTimeRange').addEventListener('click', async () => {
+  const sel = selectedDeviceParts();
+  if (!sel) return;
+  const startRaw = $('delFromTime').value;
+  const endRaw   = $('delToTime').value;
+  const msg = $('delTimeRangeMsg');
+  if (!startRaw && !endRaw) {
+    msg.textContent = 'Vui lòng chọn ít nhất một mốc thời gian.';
+    return;
+  }
+  const startIso = startRaw ? new Date(startRaw).toISOString() : null;
+  const endIso   = endRaw   ? new Date(endRaw).toISOString()   : null;
+  if (startIso && endIso && startIso > endIso) {
+    msg.textContent = 'Thời gian bắt đầu phải nhỏ hơn hoặc bằng thời gian kết thúc.';
+    return;
+  }
+  msg.textContent = '';
+  $('delTimeRangeDialog').close();
+  const rangeDesc = [
+    startIso ? `từ ${startRaw}` : null,
+    endIso   ? `đến ${endRaw}`  : null,
+  ].filter(Boolean).join(' ');
+  askConfirm(
+    'Xác nhận xóa ảnh',
+    `Xóa tất cả ảnh của thiết bị "${sel.deviceId}" ${rangeDesc}?`,
+    async () => {
+      const r = await fetch(`/api/devices/${encodeURIComponent(sel.deviceId)}/frames/delete?${ownerQuery(sel.owner)}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          start_time: startIso,
+          end_time: endIso,
+          tz_offset_minutes: new Date().getTimezoneOffset(),
+        })
+      });
+      const d = await r.json();
+      if (r.ok) {
+        currentPage = 1;
+        await loadDevices();
+      } else {
+        alert('Lỗi: ' + (d.detail || r.status));
+      }
+    }
+  );
 });
 
 async function loadDeviceData() {
